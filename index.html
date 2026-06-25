@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OSM 数据查询工具</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f6fa; height: 100vh; display: flex; flex-direction: column; }
+  
+  .header {
+    background: linear-gradient(135deg, #2c3e50, #3498db);
+    color: #fff; padding: 16px 28px; display: flex; align-items: center;
+    justify-content: space-between; flex-shrink: 0;
+  }
+  .header h1 { font-size: 20px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .header h1 small { font-size: 13px; font-weight: 400; opacity: .75; }
+  .header .badge { background: rgba(255,255,255,.2); padding: 4px 12px; border-radius: 12px; font-size: 12px; }
+
+  .main { display: flex; flex: 1; overflow: hidden; }
+  
+  /* Sidebar */
+  .sidebar {
+    width: 380px; min-width: 380px; background: #fff; display: flex;
+    flex-direction: column; border-right: 1px solid #e2e8f0; overflow: hidden;
+  }
+  .sidebar-body { flex: 1; overflow-y: auto; padding: 12px 18px; }
+  .sidebar-footer { padding: 12px 18px; border-top: 1px solid #e2e8f0; background: #fafbfc; }
+
+  /* 模式切换 */
+  .mode-tabs {
+    display: flex; gap: 0; margin-bottom: 12px;
+    background: #f1f5f9; border-radius: 8px; padding: 3px;
+  }
+  .mode-tab {
+    flex: 1; text-align: center; padding: 6px 0; border: none; background: transparent;
+    font-size: 12px; font-weight: 500; color: #64748b; cursor: pointer;
+    border-radius: 6px; transition: all .15s;
+  }
+  .mode-tab:hover { color: #1e293b; }
+  .mode-tab.active { background: #fff; color: #1d4ed8; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  
+  .section-title { font-size: 13px; font-weight: 600; color: #475569; margin-bottom: 8px; margin-top: 12px; }
+  .section-title:first-child { margin-top: 0; }
+  
+  .form-group { margin-bottom: 10px; }
+  .form-group label { display: block; font-size: 12px; font-weight: 500; color: #64748b; margin-bottom: 4px; }
+  .form-group select, .form-group input, .form-group textarea {
+    width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px;
+    font-size: 13px; font-family: inherit; transition: border-color .2s;
+  }
+  .form-group select:focus, .form-group input:focus, .form-group textarea:focus {
+    outline: none; border-color: #3498db; box-shadow: 0 0 0 3px rgba(52,152,219,.15);
+  }
+  .form-group textarea { resize: vertical; min-height: 60px; font-family: 'SF Mono', 'Consolas', monospace; font-size: 12px; }
+
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    padding: 8px 18px; border: none; border-radius: 6px; font-size: 13px; font-weight: 500;
+    cursor: pointer; transition: all .2s; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .btn-primary { background: #3498db; color: #fff; }
+  .btn-primary:hover { background: #2980b9; }
+  .btn-primary:disabled { background: #93c5e1; cursor: not-allowed; }
+  .btn-success { background: #27ae60; color: #fff; }
+  .btn-success:hover { background: #219a52; }
+  .btn-outline { background: #fff; color: #475569; border: 1px solid #d1d5db; }
+  .btn-outline:hover { background: #f1f5f9; }
+  .btn-sm { padding: 5px 12px; font-size: 12px; }
+
+  .query-templates { display: flex; flex-direction: column; gap: 3px; }
+  .template-item {
+    padding: 7px 10px; border: 1px solid #e2e8f0; border-radius: 6px; cursor: pointer;
+    font-size: 12px; transition: all .15s;
+  }
+  .template-item:hover { border-color: #3498db; background: #ebf5fb; }
+  .template-item .name { font-weight: 500; color: #1e293b; }
+  .template-item .desc { color: #94a3b8; font-size: 11px; margin-top: 1px; }
+  .template-item.active { border-color: #3498db; background: #ebf5fb; }
+  #moreTpls { margin-top: 3px; }
+
+  /* Status bar */
+  .status-bar {
+    display: flex; align-items: center; gap: 10px; font-size: 12px; color: #64748b;
+  }
+  .status-bar .spinner { width: 14px; height: 14px; border: 2px solid #e2e8f0; border-top-color: #3498db; border-radius: 50%; animation: spin .6s linear infinite; display: none; }
+  .status-bar.loading .spinner { display: inline-block; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .status-bar .error { color: #e74c3c; }
+
+  /* Map */
+  .map-container { flex: 1; position: relative; }
+  #map { width: 100%; height: 100%; }
+  
+  /* Map info overlay */
+  .map-info {
+    position: absolute; top: 12px; right: 12px; z-index: 1000;
+    background: rgba(255,255,255,.95); padding: 10px 14px; border-radius: 8px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.12); font-size: 12px; max-width: 220px;
+    pointer-events: none; backdrop-filter: blur(4px);
+  }
+  .map-info .title { font-weight: 600; color: #1e293b; margin-bottom: 2px; }
+  .map-info .sub { color: #94a3b8; }
+
+  /* Modal */
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 9999; align-items: center; justify-content: center; }
+  .modal-overlay.active { display: flex; }
+  .modal { background: #fff; border-radius: 12px; width: 90%; max-width: 680px; max-height: 80vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+  .modal-header { padding: 16px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; }
+  .modal-header h2 { font-size: 16px; color: #1e293b; }
+  .modal-close { background: none; border: none; font-size: 20px; cursor: pointer; color: #94a3b8; padding: 4px; }
+  .modal-body { padding: 16px 20px; overflow-y: auto; flex: 1; }
+  .modal-body pre { background: #1e293b; color: #e2e8f0; padding: 14px; border-radius: 8px; font-size: 12px; overflow-x: auto; max-height: 400px; white-space: pre-wrap; word-break: break-all; }
+
+  .coord-info { background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: #92400e; margin-top: 10px; }
+  .coord-info a { color: #1d4ed8; }
+
+  /* CRS Switcher */
+  .crs-switcher {
+    background: #fff; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.15);
+    padding: 8px 10px; font-size: 12px; min-width: 120px;
+  }
+  .crs-switcher .crs-label {
+    font-size: 11px; font-weight: 600; color: #64748b; margin-bottom: 5px; text-transform: uppercase; letter-spacing: .5px;
+  }
+  .crs-switcher .crs-btn {
+    display: block; width: 100%; padding: 5px 8px; margin-bottom: 3px;
+    border: 1px solid #e2e8f0; border-radius: 5px; background: #fff;
+    font-size: 12px; cursor: pointer; text-align: left; transition: all .15s;
+  }
+  .crs-switcher .crs-btn:last-child { margin-bottom: 0; }
+  .crs-switcher .crs-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
+  .crs-switcher .crs-btn.active {
+    background: #ebf5fb; border-color: #3498db; color: #1d4ed8; font-weight: 500;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>OSM 数据查询工具 <small>AOI / POI / 路网</small></h1>
+  <span class="badge">数据来源: OpenStreetMap &copy; ODbL</span>
+</div>
+
+<div class="main">
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-body">
+      <!-- 模式切换 -->
+      <div class="mode-tabs" id="modeTabs">
+        <button class="mode-tab active" data-mode="aoi">面数据 (AOI)</button>
+        <button class="mode-tab" data-mode="poi">点数据 (POI)</button>
+        <button class="mode-tab" data-mode="road">路网</button>
+      </div>
+
+      <div class="section-title">查询配置</div>
+      <div class="form-group">
+        <label>查询区域</label>
+        <input type="text" id="cityInput" value="上海市" placeholder="如：上海市、上海市闵行区、北京市海淀区" />
+      </div>
+      <div class="form-group">
+        <label>查询模板（快速选择）</label>
+        <div class="query-templates" id="templates">
+          <!-- 由 JS 动态渲染的模板卡片 -->
+        </div>
+        <select id="moreTpls" style="width:100%;padding:6px 8px;border:1px solid #d1d5db;border-radius:5px;font-size:12px;color:#475569;margin-top:3px;">
+          <option value="">— 更多类型 —</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Overpass QL 查询语句</label>
+        <textarea id="queryInput" rows="5" spellcheck="false"></textarea>
+      </div>
+
+      <div class="coord-info" id="coordInfo">
+        OSM 数据使用 <strong>WGS84</strong> 坐标系。
+        当前底图：<strong id="crsLabel" style="color:#dc2626;">高德地图 (GCJ-02)</strong> — 自动转换。
+        切换到 OSM 底图时使用原始 WGS84 坐标。
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="btn-row" style="margin-bottom: 8px;">
+        <button class="btn btn-primary" id="runBtn">运行查询</button>
+        <button class="btn btn-outline" id="clearBtn" disabled>清除结果</button>
+        <button class="btn btn-outline btn-sm" id="exportBtn" disabled>导出数据</button>
+      </div>
+      <div class="status-bar" id="statusBar">
+        <span class="spinner"></span>
+        <span id="statusText">就绪 — 选择一个模板</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Map -->
+  <div class="map-container">
+    <div id="map"></div>
+    <div class="map-info" id="mapInfo">
+      <div class="title" id="infoTitle">等待查询...</div>
+      <div class="sub" id="infoSub">选择模板后点击「运行查询」</div>
+    </div>
+  </div>
+</div>
+
+<!-- Export Modal -->
+<div class="modal-overlay" id="exportModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>导出数据 <span id="exportCrsLabel" style="font-size:13px;color:#64748b;font-weight:400;">(WGS84)</span></h2>
+      <button class="modal-close" onclick="closeExport()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="btn-row" style="margin-bottom: 8px;">
+        <button class="btn btn-success btn-sm" onclick="downloadGeoJSON()">GeoJSON</button>
+        <button class="btn btn-outline btn-sm" onclick="downloadSHP()">SHP (WGS84)</button>
+        <button class="btn btn-outline btn-sm" onclick="downloadCSV()">CSV</button>
+        <button class="btn btn-outline btn-sm" onclick="copyToClip()">复制</button>
+      </div>
+      <pre id="exportContent">暂无数据</pre>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/shp-write@0.3.2/shpwrite.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script>
+// ====== App State ======
+const state = {
+  results: null,
+  geoJSON: null,
+  geoJSON_gcj02: null,
+  currentCRS: 'gcj02',
+  currentMode: 'aoi',
+  layerGroup: null,
+  tileLayer: null,
+  tileLayerGaode: null,
+};
+
+// ====== 坐标转换：WGS84 -> GCJ-02 (coord-convert 算法) ======
+const CoordConvert = (() => {
+  const PI = Math.PI;
+  const a = 6378245.0;
+  const ee = 0.00669342162296594323;
+  function transformLat(x, y) {
+    let ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(y * PI) + 40.0 * Math.sin(y / 3.0 * PI)) * 2.0 / 3.0;
+    ret += (160.0 * Math.sin(y / 12.0 * PI) + 320.0 * Math.sin(y * PI / 30.0)) * 2.0 / 3.0;
+    return ret;
+  }
+  function transformLon(x, y) {
+    let ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * Math.sqrt(Math.abs(x));
+    ret += (20.0 * Math.sin(6.0 * x * PI) + 20.0 * Math.sin(2.0 * x * PI)) * 2.0 / 3.0;
+    ret += (20.0 * Math.sin(x * PI) + 40.0 * Math.sin(x / 3.0 * PI)) * 2.0 / 3.0;
+    ret += (150.0 * Math.sin(x / 12.0 * PI) + 300.0 * Math.sin(x / 30.0 * PI)) * 2.0 / 3.0;
+    return ret;
+  }
+  function wgs84ToGcj02(lng, lat) {
+    let dLat = transformLat(lng - 105.0, lat - 35.0);
+    let dLng = transformLon(lng - 105.0, lat - 35.0);
+    let radLat = lat / 180.0 * PI;
+    let magic = Math.sin(radLat);
+    magic = 1 - ee * magic * magic;
+    let sqrtMagic = Math.sqrt(magic);
+    dLat = (dLat * 180.0) / ((a * (1 - ee)) / (magic * sqrtMagic) * PI);
+    dLng = (dLng * 180.0) / (a / sqrtMagic * Math.cos(radLat) * PI);
+    return [lng + dLng, lat + dLat];
+  }
+  return { wgs84ToGcj02 };
+})();
+
+// ====== Map Init ======
+const map = L.map('map', { center: [31.23, 121.47], zoom: 12, zoomControl: true });
+
+state.tileLayerGaode = L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {
+  maxZoom: 18, subdomains: ['1', '2', '3', '4'],
+  attribution: '&copy; <a href="https://www.amap.com">高德地图</a>',
+}).addTo(map);
+
+state.tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; <a href="https://openstreetmap.org/copyright">OSM</a>',
+});
+
+state.layerGroup = L.layerGroup().addTo(map);
+
+const crsControl = L.control({ position: 'bottomright' });
+crsControl.onAdd = function() {
+  const div = L.DomUtil.create('div', 'crs-switcher');
+  div.innerHTML = '<div class="crs-label">底图</div><button class="crs-btn" data-crs="wgs84">OSM</button><button class="crs-btn active" data-crs="gcj02">高德</button>';
+  L.DomEvent.disableClickPropagation(div);
+  return div;
+};
+crsControl.addTo(map);
+
+// ====== Color Palette ======
+const COLORS = [
+  '#e74c3c','#3498db','#2ecc71','#f39c12','#9b59b6',
+  '#1abc9c','#e67e22','#34495e','#16a085','#c0392b',
+  '#2980b9','#27ae60','#d35400','#8e44ad','#2c3e50',
+];
+
+// ====== 三类查询的模板数据 ======
+const TEMPLATES = {
+  aoi: {
+    pinned: [
+      { name: '住宅小区', desc: 'landuse=residential', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["landuse"="residential"](area.a);out geom;' },
+      { name: '商场', desc: 'shop=mall', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["shop"="mall"](area.a);out geom;' },
+      { name: '学校', desc: 'amenity=school', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="school"](area.a);out geom;' },
+      { name: '公园', desc: 'leisure=park', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["leisure"="park"](area.a);out geom;' },
+      { name: '医院', desc: 'amenity=hospital', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="hospital"](area.a);out geom;' },
+    ],
+    more: [
+      { name: '地铁站', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["railway"="station"](area.a);out geom;' },
+      { name: '大学', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="university"](area.a);out geom;' },
+      { name: '体育馆 / 体育中心', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["leisure"="sports_centre"](area.a);out geom;' },
+      { name: '银行', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="bank"](area.a);out geom;' },
+      { name: '餐厅 / 饭店', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="restaurant"](area.a);out geom;' },
+      { name: '电影院', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="cinema"](area.a);out geom;' },
+      { name: '停车场', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="parking"](area.a);out geom;' },
+      { name: '图书馆', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="library"](area.a);out geom;' },
+      { name: '加油站', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="fuel"](area.a);out geom;' },
+    ],
+  },
+  poi: {
+    pinned: [
+      { name: '地铁站', desc: 'railway=station', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["railway"="station"](area.a);out center qt;' },
+      { name: '公交站', desc: 'highway=bus_stop', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;node["highway"="bus_stop"](area.a);out body qt;' },
+      { name: '餐厅', desc: 'amenity=restaurant', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="restaurant"](area.a);out center qt;' },
+      { name: '咖啡厅', desc: 'amenity=cafe', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="cafe"](area.a);out center qt;' },
+      { name: '便利店', desc: 'shop=convenience', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["shop"="convenience"](area.a);out center qt;' },
+    ],
+    more: [
+      { name: '药店', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="pharmacy"](area.a);out center qt;' },
+      { name: 'ATM', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="atm"](area.a);out center qt;' },
+      { name: '公厕', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="toilets"](area.a);out center qt;' },
+      { name: '加油站', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="fuel"](area.a);out center qt;' },
+      { name: '停车场', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="parking"](area.a);out center qt;' },
+      { name: '银行', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="bank"](area.a);out center qt;' },
+      { name: '电影院', query: '[out:json][timeout:30];area["name"="%CITY%"]->.a;nwr["amenity"="cinema"](area.a);out center qt;' },
+    ],
+  },
+  road: {
+    pinned: [
+      { name: '主干道', desc: 'highway=primary (含 primary_link)', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"~"primary|primary_link"](area.a);out geom;' },
+      { name: '次干道', desc: 'highway=secondary', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="secondary"](area.a);out geom;' },
+      { name: '支路', desc: 'highway=tertiary', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="tertiary"](area.a);out geom;' },
+      { name: '高速公路', desc: 'highway=motorway', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="motorway"](area.a);out geom;' },
+      { name: '铁路', desc: 'railway=rail', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["railway"="rail"](area.a);out geom;' },
+    ],
+    more: [
+      { name: '快速路', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="trunk"](area.a);out geom;' },
+      { name: '自行车道', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="cycleway"](area.a);out geom;' },
+      { name: '步行道', query: '[out:json][timeout:45];area["name"="%CITY%"]->.a;way["highway"="footway"](area.a);out geom;' },
+    ],
+  },
+};
+
+// ====== 渲染模板到 DOM ======
+function renderTemplates(mode) {
+  const tpl = TEMPLATES[mode];
+  const container = document.getElementById('templates');
+  const moreSelect = document.getElementById('moreTpls');
+  let html = '';
+  tpl.pinned.forEach((item, i) => {
+    html += `<div class="template-item${i === 0 ? ' active' : ''}" data-query="${escapeAttr(item.query)}"><div class="name">${escapeHtml(item.name)}</div><div class="desc">${escapeHtml(item.desc)}</div></div>`;
+  });
+  container.innerHTML = html;
+  let moreHtml = '<option value="">— 更多类型 —</option>';
+  tpl.more.forEach(item => {
+    moreHtml += `<option value="${escapeAttr(item.query)}">${escapeHtml(item.name)}</option>`;
+  });
+  moreSelect.innerHTML = moreHtml;
+
+  // 绑定事件
+  document.querySelectorAll('.template-item').forEach(item => {
+    item.addEventListener('click', () => {
+      document.querySelectorAll('.template-item').forEach(t => t.classList.remove('active'));
+      item.classList.add('active');
+      document.getElementById('moreTpls').value = '';
+      document.getElementById('queryInput').value = item.dataset.query;
+    });
+  });
+  document.getElementById('moreTpls').addEventListener('change', function() {
+    if (!this.value) return;
+    document.querySelectorAll('.template-item').forEach(t => t.classList.remove('active'));
+    document.getElementById('queryInput').value = this.value;
+  });
+
+  // 加载默认第一个
+  document.querySelector('.template-item')?.click();
+}
+
+// ====== Overpass API ======
+const OVERPASS_URL = 'https://overpass-api.de/api/interpreter';
+const CORS_PROXIES = ['https://corsproxy.io/?', 'https://api.allorigins.win/raw?url='];
+
+async function runQuery(query) {
+  const body = 'data=' + encodeURIComponent(query);
+  try {
+    const resp = await fetch(OVERPASS_URL, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+    if (!resp.ok) { const txt = await resp.text(); throw new Error(`HTTP ${resp.status}: ${txt.slice(0,200)}`); }
+    return await resp.json();
+  } catch (e) { console.warn('直接请求失败，尝试 CORS 代理...', e.message); }
+  const getUrl = OVERPASS_URL + '?' + body;
+  for (const proxy of CORS_PROXIES) {
+    try {
+      const resp = await fetch(proxy + encodeURIComponent(getUrl));
+      if (!resp.ok) continue;
+      return await resp.json();
+    } catch (e) { console.warn(`代理 ${proxy} 失败:`, e.message); }
+  }
+  throw new Error('无法连接到 Overpass API。\n\n原因：浏览器跨域限制（CORS）。\n解决方法：\n  1. 用本地服务器打开此页面（推荐）\n     在终端中运行:  python -m http.server 8080\n     然后访问 http://localhost:8080/...\n  2. 或者使用 VS Code Live Server 插件打开');
+}
+
+// ====== 模式感知的解析器 ======
+function parseOverpassToGeoJSON(data, mode) {
+  const wgs = [], gcj = [];
+  const nodeMap = {};
+
+  (data.elements || []).forEach(el => {
+    if (el.type === 'node' && el.lat != null) nodeMap[el.id] = [el.lon, el.lat];
+  });
+
+  (data.elements || []).forEach(el => {
+    let coord84 = null, coordGcj = null, geoType = null;
+
+    if (mode === 'aoi') {
+      // 面：只取 way 且 geometry >= 3 个点的闭合多边形
+      if (el.type !== 'way' || !el.geometry || el.geometry.length < 3) return;
+      coord84 = el.geometry.map(p => [p.lon, p.lat]);
+      coordGcj = el.geometry.map(p => CoordConvert.wgs84ToGcj02(p.lon, p.lat));
+      // 闭合
+      const f = coord84[0], l = coord84[coord84.length-1];
+      if (f[0] !== l[0] || f[1] !== l[1]) { coord84.push([...f]); coordGcj.push([...coordGcj[0]]); }
+      geoType = 'Polygon';
+    } else if (mode === 'poi') {
+      // 点：node 直接取 lat/lon；way/relation 取 center
+      let pt;
+      if (el.type === 'node' && el.lat != null) {
+        pt = [el.lon, el.lat];
+      } else if (el.center) {
+        pt = [el.center.lon, el.center.lat];
+      } else if (el.type === 'way' && el.geometry && el.geometry.length > 0) {
+        const g = el.geometry;
+        pt = [g[Math.floor(g.length/2)].lon, g[Math.floor(g.length/2)].lat];
+      } else return;
+      coord84 = [pt];
+      coordGcj = [CoordConvert.wgs84ToGcj02(pt[0], pt[1])];
+      geoType = 'Point';
+    } else if (mode === 'road') {
+      // 线：取 way 的 geometry 作为 LineString
+      if (el.type !== 'way' || !el.geometry || el.geometry.length < 2) return;
+      coord84 = el.geometry.map(p => [p.lon, p.lat]);
+      coordGcj = el.geometry.map(p => CoordConvert.wgs84ToGcj02(p.lon, p.lat));
+      geoType = 'LineString';
+    }
+
+    if (coord84 && geoType) {
+      const props = { ...(el.tags || {}), osm_id: el.id, osm_type: el.type };
+      const coords84 = geoType === 'Point' ? coord84[0] : (geoType === 'Polygon' ? [coord84] : coord84);
+      const coordsGcj = geoType === 'Point' ? coordGcj[0] : (geoType === 'Polygon' ? [coordGcj] : coordGcj);
+      const gj84 = { type: 'Feature', geometry: { type: geoType, coordinates: coords84 }, properties: props };
+      const gjGcj = { type: 'Feature', geometry: { type: geoType, coordinates: coordsGcj }, properties: props };
+      wgs.push(gj84);
+      gcj.push(gjGcj);
+    }
+  });
+  return { wgs84: { type: 'FeatureCollection', features: wgs }, gcj02: { type: 'FeatureCollection', features: gcj } };
+}
+
+// ====== 渲染 ======
+function renderResults(wgs84, gcj02) {
+  state.layerGroup.clearLayers();
+  const useGcj = state.currentCRS === 'gcj02';
+  const data = useGcj ? gcj02 : wgs84;
+  const crsName = useGcj ? 'GCJ-02' : 'WGS84';
+  const mode = state.currentMode;
+  const total = data.features.length;
+
+  if (total === 0) {
+    setStatus('未找到符合条件的数据', 'warning');
+    updateInfo('无结果', '尝试更换查询条件');
+    return;
+  }
+
+  const modeLabel = { aoi: 'AOI 轮廓', poi: 'POI 点位', road: '路段' }[mode];
+  const bounds = [];
+  let rendered = 0;
+
+  const typeLabels = {
+    amenity: { hospital:'医院', school:'学校', university:'大学', bank:'银行', restaurant:'餐厅', cafe:'咖啡馆', cinema:'电影院', parking:'停车场', library:'图书馆', fuel:'加油站', pharmacy:'药店', theatre:'剧院', atm:'ATM', toilets:'公厕' },
+    leisure: { park:'公园', sports_centre:'体育中心', pitch:'运动场', garden:'花园', stadium:'体育场' },
+    shop: { mall:'商场', supermarket:'超市', department_store:'百货', convenience:'便利店' },
+    landuse: { residential:'住宅区', commercial:'商业区', industrial:'工业区', retail:'零售区' },
+    railway: { station:'火车站', rail:'铁路' },
+    healthcare: { hospital:'医院', clinic:'诊所' },
+    building: { hospital:'医院大楼', school:'教学楼', supermarket:'超市' },
+    highway: { primary:'主干道', secondary:'次干道', tertiary:'支路', motorway:'高速公路', trunk:'快速路', cycleway:'自行车道', footway:'步行道', bus_stop:'公交站', primary_link:'主干道连接线' },
+  };
+  const osmTypeMap = { way:'面/线', node:'点', relation:'关系' };
+
+  function getTypeLabel(props) {
+    for (const k of ['amenity','leisure','shop','landuse','railway','healthcare','building','highway']) {
+      if (props[k]) return typeLabels[k]?.[props[k]] || props[k];
+    }
+    return '';
+  }
+  function getAddress(props) {
+    const order = ['addr:province','addr:city','addr:district','addr:street','addr:housenumber'];
+    return order.map(k => props[k]).filter(Boolean).join(' ') || '';
+  }
+
+  data.features.forEach((feat, i) => {
+    const color = COLORS[i % COLORS.length];
+    const geom = feat.geometry;
+    const props = feat.properties;
+    const name = props.name || props['name:zh'] || `${modeLabel} #${props.osm_id}`;
+
+    let layer;
+    if (geom.type === 'Polygon') {
+      const latlngs = geom.coordinates[0].map(c => [c[1], c[0]]);
+      if (latlngs.length < 3) return;
+      layer = L.polygon(latlngs, { color, weight: 2, opacity: 0.8, fillColor: color, fillOpacity: 0.15 });
+      layer.on('mouseover', () => layer.setStyle({ fillOpacity: 0.35, weight: 3 }));
+      layer.on('mouseout', () => layer.setStyle({ fillOpacity: 0.15, weight: 2 }));
+    } else if (geom.type === 'Point') {
+      const [lng, lat] = geom.coordinates;
+      layer = L.circleMarker([lat, lng], {
+        radius: 6, color: '#fff', weight: 2, fillColor: color, fillOpacity: 0.85,
+      });
+    } else if (geom.type === 'LineString') {
+      const latlngs = geom.coordinates.map(c => [c[1], c[0]]);
+      if (latlngs.length < 2) return;
+      layer = L.polyline(latlngs, { color, weight: 3, opacity: 0.85 });
+    } else return;
+
+    const aoiType = getTypeLabel(props);
+    const osmType = osmTypeMap[props.osm_type] || props.osm_type;
+    const address = getAddress(props);
+
+    const typeField = mode === 'aoi' ? 'aoi类型' : (mode === 'road' ? '道路类型' : '类型');
+
+    layer.bindPopup(`
+      <div style="font-size:13px;min-width:170px;max-width:250px;line-height:1.6;">
+        <div style="font-weight:600;font-size:14px;color:#1e293b;margin-bottom:3px;">${escapeHtml(name)}</div>
+        <div style="color:#475569;font-size:12px;">
+          osm_id: ${props.osm_id}<br/>
+          名称: ${escapeHtml(name)}<br/>
+          ${typeField}: ${escapeHtml(aoiType)}<br/>
+          type: ${escapeHtml(osmType)}<br/>
+          地址: ${address ? escapeHtml(address) : ''}
+        </div>
+      </div>
+    `, { maxWidth: 300 });
+
+    state.layerGroup.addLayer(layer);
+    if (geom.type === 'Point') {
+      bounds.push([geom.coordinates[1], geom.coordinates[0]]);
+    } else if (geom.type === 'Polygon') {
+      geom.coordinates[0].forEach(c => bounds.push([c[1], c[0]]));
+    } else { // LineString
+      geom.coordinates.forEach(c => bounds.push([c[1], c[0]]));
+    }
+    rendered++;
+  });
+
+  if (bounds.length > 0) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+  const mapLabel = useGcj ? '高德地图 (GCJ-02)' : 'OSM (WGS84)';
+  setStatus(`查询完成 — 共 ${total} 条${modeLabel}，已渲染 ${rendered} 个 | 底图: ${mapLabel}`, 'success');
+  updateInfo(`${total} 个${modeLabel}`, `坐标系: ${crsName} | 点击查看详情`);
+  document.getElementById('clearBtn').disabled = false;
+  document.getElementById('exportBtn').disabled = false;
+}
+
+// ====== UI Helpers ======
+function setStatus(text, type) {
+  const bar = document.getElementById('statusBar');
+  const txt = document.getElementById('statusText');
+  bar.classList.remove('loading','error');
+  if (type === 'loading') bar.classList.add('loading');
+  if (type === 'error') txt.className = 'error'; else txt.className = '';
+  txt.textContent = text;
+}
+function updateInfo(title, sub) {
+  document.getElementById('infoTitle').textContent = title;
+  document.getElementById('infoSub').textContent = sub;
+}
+function escapeHtml(s) { return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;') : ''; }
+function escapeAttr(s) { return s ? s.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;') : ''; }
+
+// ====== 模式切换 ======
+document.querySelectorAll('.mode-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    const mode = tab.dataset.mode;
+    if (mode === state.currentMode) return;
+    document.querySelectorAll('.mode-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    state.currentMode = mode;
+    // 清除旧数据
+    state.layerGroup.clearLayers();
+    state.results = state.geoJSON = state.geoJSON_gcj02 = null;
+    document.getElementById('clearBtn').disabled = true;
+    document.getElementById('exportBtn').disabled = true;
+    setStatus(`已切换到「${tab.textContent.trim()}」模式`, '');
+    renderTemplates(mode);
+  });
+});
+
+// ====== Run ======
+document.getElementById('runBtn').addEventListener('click', async () => {
+  const rawQuery = document.getElementById('queryInput').value.trim();
+  const city = document.getElementById('cityInput').value.trim();
+  if (!rawQuery) { setStatus('请选择一个查询模板或输入 Overpass QL 语句', 'error'); return; }
+  const query = rawQuery.replace(/%CITY%/g, city || '上海市');
+  const modeLabel = { aoi: 'AOI', poi: 'POI', road: '路网' }[state.currentMode];
+  setStatus(`正在查询 ${modeLabel} 数据...`, 'loading');
+  updateInfo('查询中...', '请稍候');
+  document.getElementById('runBtn').disabled = true;
+  try {
+    const data = await runQuery(query);
+    state.results = data;
+    if (!data.elements || data.elements.length === 0) {
+      setStatus('查询成功，但未找到匹配的数据', 'error');
+      updateInfo('无结果', '尝试更换查询条件');
+      document.getElementById('runBtn').disabled = false;
+      return;
+    }
+    const { wgs84, gcj02 } = parseOverpassToGeoJSON(data, state.currentMode);
+    state.geoJSON = wgs84;
+    state.geoJSON_gcj02 = gcj02;
+    renderResults(wgs84, gcj02);
+  } catch (err) {
+    setStatus(`查询失败: ${err.message.slice(0, 80)}`, 'error');
+    updateInfo('查询出错', err.message.slice(0, 60));
+  }
+  document.getElementById('runBtn').disabled = false;
+});
+
+// ====== CRS / Basemap Switcher ======
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.crs-btn');
+  if (!btn) return;
+  const crs = btn.dataset.crs;
+  if (crs === state.currentCRS) return;
+  document.querySelectorAll('.crs-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  if (crs === 'gcj02') { map.removeLayer(state.tileLayer); map.addLayer(state.tileLayerGaode); }
+  else { map.removeLayer(state.tileLayerGaode); map.addLayer(state.tileLayer); }
+  state.currentCRS = crs;
+  const labelEl = document.getElementById('crsLabel');
+  if (labelEl) {
+    labelEl.textContent = crs === 'gcj02' ? '高德地图 (GCJ-02)' : 'OSM (WGS84)';
+    labelEl.style.color = crs === 'gcj02' ? '#dc2626' : '#2563eb';
+  }
+  if (state.geoJSON && state.geoJSON_gcj02) renderResults(state.geoJSON, state.geoJSON_gcj02);
+});
+
+// ====== Clear ======
+document.getElementById('clearBtn').addEventListener('click', () => {
+  state.layerGroup.clearLayers();
+  state.results = state.geoJSON = state.geoJSON_gcj02 = null;
+  document.getElementById('clearBtn').disabled = true;
+  document.getElementById('exportBtn').disabled = true;
+  setStatus('已清除所有结果', '');
+  updateInfo('等待查询...', '选择一个模板后点击「运行查询」');
+  map.setView([31.23, 121.47], 12);
+});
+
+// ====== Export ======
+document.getElementById('exportBtn').addEventListener('click', () => {
+  const data = state.currentCRS === 'gcj02' ? state.geoJSON_gcj02 : state.geoJSON;
+  if (!data) return;
+  document.getElementById('exportContent').textContent = JSON.stringify(data, null, 2);
+  document.getElementById('exportCrsLabel').textContent = `(${state.currentCRS === 'gcj02' ? 'GCJ-02' : 'WGS84'})`;
+  document.getElementById('exportModal').classList.add('active');
+});
+function closeExport() { document.getElementById('exportModal').classList.remove('active'); }
+function downloadGeoJSON() {
+  const data = state.currentCRS === 'gcj02' ? state.geoJSON_gcj02 : state.geoJSON;
+  if (!data) return;
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/geo+json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  a.download = `osm-data-${state.currentMode}-${state.currentCRS}.geojson`;
+  a.click(); URL.revokeObjectURL(url);
+}
+function copyToClip() {
+  const text = document.getElementById('exportContent').textContent;
+  navigator.clipboard.writeText(text).then(() => alert('已复制到剪贴板')).catch(() => {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta);
+    ta.select(); document.execCommand('copy'); ta.remove(); alert('已复制到剪贴板');
+  });
+}
+document.getElementById('exportModal').addEventListener('click', (e) => { if (e.target === document.getElementById('exportModal')) closeExport(); });
+
+// ====== 导出 SHP (始终使用 WGS84) ======
+function downloadSHP() {
+  if (!state.geoJSON) return;
+  // 先尝试 shpwrite 库（CDN 加载）
+  if (typeof shpwrite !== 'undefined') {
+    try {
+      // 清理无效要素再导出
+      var clean = { type: 'FeatureCollection', features: state.geoJSON.features.filter(function(f) { return f.geometry && f.geometry.coordinates; }) };
+      if (clean.features.length === 0) { alert('没有可导出的要素'); return; }
+      shpwrite.download(clean, { overwrite: true, folder: 'osm-export' });
+      return;
+    } catch(e) {
+      console.warn('shpwrite 库导出失败，回退到 GeoJSON 打包', e.message);
+    }
+  }
+  // 回退：用 JSZip 打包 GeoJSON + PRJ 文件
+  if (typeof JSZip === 'undefined') {
+    alert('缺少 SHP 导出依赖，请刷新后重试');
+    return;
+  }
+  try {
+    var zip = new JSZip();
+    zip.file('data.geojson', JSON.stringify(state.geoJSON, null, 2));
+    // WGS84 投影文件
+    zip.file('data.prj', 'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]');
+    zip.generateAsync({ type: 'blob' }).then(function(blob) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a'); a.href = url;
+      a.download = 'osm-data-' + state.currentMode + '-wgs84.zip';
+      a.click(); URL.revokeObjectURL(url);
+    });
+  } catch(e) {
+    alert('导出失败: ' + e.message);
+  }
+}
+
+// ====== 导出 CSV (始终使用 WGS84) ======
+function downloadCSV() {
+  if (!state.geoJSON) return;
+  const typeLabels = {
+    amenity: { hospital:'医院', school:'学校', university:'大学', bank:'银行', restaurant:'餐厅', cafe:'咖啡馆', cinema:'电影院', parking:'停车场', library:'图书馆', fuel:'加油站', pharmacy:'药店', atm:'ATM', toilets:'公厕' },
+    leisure: { park:'公园', sports_centre:'体育中心', pitch:'运动场', garden:'花园', stadium:'体育场' },
+    shop: { mall:'商场', supermarket:'超市', department_store:'百货', convenience:'便利店' },
+    landuse: { residential:'住宅区', commercial:'商业区', industrial:'工业区', retail:'零售区' },
+    railway: { station:'火车站', rail:'铁路' },
+    highway: { primary:'主干道', secondary:'次干道', tertiary:'支路', motorway:'高速公路', trunk:'快速路', cycleway:'自行车道', footway:'步行道', bus_stop:'公交站' },
+    healthcare: { hospital:'医院', clinic:'诊所' },
+  };
+
+  function getType(props) {
+    for (const k of ['amenity','leisure','shop','landuse','railway','healthcare','highway']) {
+      if (props[k]) return typeLabels[k]?.[props[k]] || props[k];
+    }
+    return '';
+  }
+  function getAddress(props) {
+    return ['addr:province','addr:city','addr:district','addr:street','addr:housenumber'].map(k => props[k]).filter(Boolean).join(' ') || '';
+  }
+  function getCenter(geom) {
+    if (geom.type === 'Point') return { lat: geom.coordinates[1], lng: geom.coordinates[0] };
+    const coords = geom.type === 'Polygon' ? geom.coordinates[0] : geom.coordinates;
+    let lat = 0, lng = 0, n = coords.length;
+    coords.forEach(c => { lat += c[1]; lng += c[0]; });
+    return { lat: lat / n, lng: lng / n };
+  }
+
+  const rows = [['name','osm_id','osm_type','type','address','lat','lng']];
+  state.geoJSON.features.forEach(f => {
+    const p = f.properties;
+    const c = getCenter(f.geometry);
+    rows.push([
+      (p.name || '').replace(/,/g, '，'),
+      p.osm_id || '',
+      p.osm_type || '',
+      getType(p),
+      getAddress(p).replace(/,/g, '，'),
+      c.lat.toFixed(6),
+      c.lng.toFixed(6),
+    ]);
+  });
+
+  const csv = rows.map(r => r.join(',')).join('\n');
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url;
+  a.download = `osm-data-${state.currentMode}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+}
+
+// ====== 初始化 ======
+renderTemplates('aoi');
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { document.getElementById('runBtn').click(); e.preventDefault(); }
+});
+
+console.log('OSM 数据查询工具已启动!');
+console.log('Ctrl/Cmd + Enter 快速运行查询');
+</script>
+</body>
+</html>
